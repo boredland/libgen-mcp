@@ -1093,7 +1093,7 @@ func newRegisteredServer(cfg *config.Config, listenAddr string, records *clientR
 	if err != nil {
 		return nil, nil, err
 	}
-	client := libgen.New(mgr, cfg)
+	client := libgen.New(mgr, cfg, libgen.WithRaceMD5(true))
 	// Either trigger puts download in link-only mode: a remote server cannot
 	// write to the caller's disk, and a server that may not fetch has no bytes
 	// to write. The handshake text states whichever contract results.

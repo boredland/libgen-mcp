@@ -311,15 +311,15 @@ by registering the tools and prompts for real and walking the tree, and
 | ------------------------ | ----: |
 | Tools                    |     4 |
 | Prompts                  |     4 |
-| Download sources         |    21 |
+| Download sources         |    22 |
 | Discovery providers      |    10 |
-| `LIBGEN_MCP_*` variables |    58 |
+| `LIBGEN_MCP_*` variables |    60 |
 | Go packages              |    56 |
-| Test files               |   296 |
+| Test files               |   298 |
 
 | Test surface         | Files |
 | -------------------- | ----: |
-| unit (internal)      |   133 |
+| unit (internal)      |   135 |
 | unit (cmd)           |   105 |
 | HTTP end-to-end      |    34 |
 | stdio end-to-end     |    11 |

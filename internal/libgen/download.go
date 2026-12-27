@@ -471,6 +471,38 @@ func (c *Client) DownloadItem(ctx context.Context, item Item, dir, filename stri
 	supporting := c.eligibleSources(ctx, item, supportingSources(sources, item))
 
 	var errs []error
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Hedged start for md5 items with no pinned source: libgen goes alone first.
+	// Only if it has not produced a first byte within hedgeDelay do randombook
+	// and libgenpw join, so a healthy primary costs one transfer and does not
+	// split bandwidth or the rate limiter three ways. Remaining sources (annas)
+	// stay on the sequential path.
+	hedgeEnd := 0
+	if c.raceMD5 && item.MD5 != "" && item.Source == "" {
+		raceNames := map[string]bool{"libgen": true, "randombook": true, "libgenpw": true}
+		i := 0
+		for i < len(supporting) && raceNames[supporting[i].Name()] {
+			i++
+		}
+		if i >= 2 {
+			hedgeEnd = i
+		}
+	}
+	if hedgeEnd > 0 {
+		res, hedgeErrs := c.hedgedSources(ctx, supporting[:hedgeEnd], req)
+		errs = append(errs, hedgeErrs...)
+		if res != nil {
+			c.clearSourceCooldown(res.Source)
+			c.sweepPartials(req.partials)
+			return res, nil
+		}
+		supporting = supporting[hedgeEnd:]
+		if ctx.Err() != nil {
+			return nil, errors.Join(errs...)
+		}
+	}
 	for i, src := range supporting {
 		lastResort := i == len(supporting)-1
 		started := time.Now()
@@ -508,6 +540,170 @@ func (c *Client) DownloadItem(ctx context.Context, item Item, dir, filename stri
 	// means: a chain that failed over is a chain doing its job.
 	mcpotel.RecordRefusal(ctx, refusalFor(joined))
 	return nil, joined
+}
+
+// hedgedSources starts srcs[0] alone and, if no first byte arrived within
+// hedgeDelay or its throughput falls below hedgeMinRate, starts exactly one
+// replacement leg at a time. The next source joins only after the previous one
+// fails, so at most two transfers compete for bandwidth. Only the leading leg
+// reports progress; each leg owns a distinct .part file. The first verified
+// result wins immediately and cancels the others; losers canceled by that win
+// are not put on cooldown.
+func (c *Client) hedgedSources(ctx context.Context, srcs []DownloadSource, req downloadReq) (*DownloadResult, []error) {
+	type outcome struct {
+		src DownloadSource
+		res *DownloadResult
+		err error
+	}
+	gctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch := make(chan outcome, len(srcs))
+	type legState struct {
+		done, base, startNano atomic.Int64
+		cancel                context.CancelFunc
+	}
+	rateOf := func(s *legState) float64 {
+		start := s.startNano.Load()
+		if start == 0 {
+			return 0
+		}
+		elapsed := time.Since(time.Unix(0, start)).Seconds()
+		if elapsed <= 0 {
+			return 0
+		}
+		return float64(s.done.Load()-s.base.Load()) / elapsed
+	}
+	active := make(map[string]*legState, 2)
+	// Only the leader forwards progress to the caller, so one sink never sees
+	// interleaved byte counts from competing legs.
+	var forward ProgressFunc
+	if req.onProgress != nil {
+		forward = req.onProgress
+	}
+	launch := func(src DownloadSource, report ProgressFunc) {
+		lctx, lcancel := context.WithCancel(gctx)
+		st := &legState{cancel: lcancel}
+		active[src.Name()] = st
+		go func() {
+			defer lcancel()
+			leg := req
+			leg.onProgress = func(n, total int64) {
+				st.done.Store(n)
+				if st.startNano.Load() == 0 {
+					st.base.Store(n)
+					st.startNano.Store(time.Now().UnixNano())
+				}
+				if report != nil {
+					report(n, total)
+				}
+			}
+			started := time.Now()
+			res, err := c.downloadFrom(lctx, src, leg, false)
+			logging.SourceAttempt(src.Name(), servingMirror(res), started, err)
+			mcpotel.RecordSource(lctx, src.Name(), servingMirror(res))
+			ch <- outcome{src: src, res: res, err: err}
+		}()
+	}
+	launched, received, nextIdx := 0, 0, 0
+	timer := time.NewTimer(c.hedgeDelay)
+	defer timer.Stop()
+	startNext := func() {
+		if nextIdx >= len(srcs) {
+			return
+		}
+		src := srcs[nextIdx]
+		var report ProgressFunc
+		if nextIdx == 0 {
+			report = forward
+		}
+		nextIdx++
+		launch(src, report)
+		launched++
+		if nextIdx < len(srcs) {
+			timer.Reset(c.hedgeDelay)
+		} else {
+			timer.Stop()
+		}
+	}
+	startNext()
+
+	var errs []error
+	for received < launched {
+		select {
+		case <-timer.C:
+			if len(active) < 2 {
+				// No first byte, or one active leg crawling below the floor.
+				slow := false
+				for _, st := range active {
+					if rateOf(st) < float64(c.hedgeMinRate) {
+						slow = true
+						break
+					}
+				}
+				if slow {
+					startNext()
+				} else {
+					timer.Reset(c.hedgeDelay)
+				}
+			} else {
+				// Two legs active: if both crawl, drop the slower one so a
+				// replacement can join without exceeding two transfers.
+				var slowest string
+				var slowestRate float64
+				allSlow := true
+				for name, st := range active {
+					r := rateOf(st)
+					if r >= float64(c.hedgeMinRate) {
+						allSlow = false
+						break
+					}
+					if slowest == "" || r < slowestRate {
+						slowest, slowestRate = name, r
+					}
+				}
+				if allSlow {
+					active[slowest].cancel()
+					delete(active, slowest)
+					startNext()
+				} else {
+					timer.Reset(c.hedgeDelay)
+				}
+			}
+		case o := <-ch:
+			received++
+			if st, ok := active[o.src.Name()]; ok {
+				st.cancel()
+				delete(active, o.src.Name())
+			}
+			if o.err == nil {
+				return o.res, nil
+			}
+			if ctx.Err() != nil {
+				return nil, []error{ctx.Err()}
+			}
+			if errors.Is(o.err, context.Canceled) {
+				// Self-cancellation or canceled by a winner: no cooldown.
+				if len(active) == 0 && nextIdx < len(srcs) {
+					startNext()
+				} else if nextIdx < len(srcs) && len(active) < 2 {
+					timer.Reset(c.hedgeDelay)
+				}
+				continue
+			}
+			c.noteSourceFailure(ctx, o.src.Name(), o.err)
+			errs = append(errs, fmt.Errorf("source %s: %w", o.src.Name(), o.err))
+			if len(active) == 0 && nextIdx < len(srcs) {
+				startNext()
+			} else if nextIdx < len(srcs) && len(active) < 2 {
+				// A fast-failing leg must not leave the surviving slow leg
+				// unmonitored; recheck the rate on the next tick.
+				timer.Reset(c.hedgeDelay)
+			}
+		case <-gctx.Done():
+			return nil, []error{gctx.Err()}
+		}
+	}
+	return nil, errs
 }
 
 // refusalFor names the refusal behind a failed download, or "" when the chain

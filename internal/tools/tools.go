@@ -2634,7 +2634,10 @@ type bookDetails struct {
 // because renaming an unverified file after what was requested would disguise a
 // wrong delivery — see libgen's chooseFileName.
 func bookMeta(ctx context.Context, c *libgen.Client, md5 string) bookDetails {
-	file, edition, err := c.DetailsByMD5(ctx, md5)
+	// Naming is best-effort; a slow json.php must never hold up the transfer.
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	file, edition, err := c.DetailsByMD5(lookupCtx, md5)
 	if err != nil {
 		return bookDetails{}
 	}

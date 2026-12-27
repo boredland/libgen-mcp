@@ -416,7 +416,7 @@ func TestNewWiresSourceChainFromConfig(t *testing.T) {
 	wantChain := []string{
 		"unpaywall", "openalex", "europepmc", "biorxiv", "rfc", "nist", "dagstuhl", "acl", "zenodo",
 		"scielo", "fao", "fatcat", "crossref", "oapen", "archive",
-		"scihub", "scidb", "libgen", "randombook", "annas",
+		"scihub", "scidb", "libgen", "randombook", "libgenpw", "annas",
 	}
 	if got := sourceNames(c); !slices.Equal(got, wantChain) {
 		t.Fatalf("chain = %v, want %v", got, wantChain)
@@ -440,7 +440,7 @@ func TestNewWiresSourceChainFromConfig(t *testing.T) {
 			isbn = append(isbn, s.Name())
 		}
 	}
-	if want := []string{"libgen", "randombook", "annas"}; !slices.Equal(book, want) {
+	if want := []string{"libgen", "randombook", "libgenpw", "annas"}; !slices.Equal(book, want) {
 		t.Errorf("book chain = %v, want %v", book, want)
 	}
 	// oapen claims monograph DOIs too, and sits ahead of the shadow libraries.
@@ -472,7 +472,7 @@ func TestNewWiresCoreWhenKeyed(t *testing.T) {
 // drops unpaywall from the article list.
 func TestEnabledSourceNames(t *testing.T) {
 	book, article := New(staticMirrors{}, baseChainConfig()).EnabledSourceNames()
-	if want := []string{"libgen", "randombook", "annas"}; !slices.Equal(book, want) {
+	if want := []string{"libgen", "randombook", "libgenpw", "annas"}; !slices.Equal(book, want) {
 		t.Errorf("book = %v, want %v", book, want)
 	}
 	if want := []string{
@@ -485,7 +485,7 @@ func TestEnabledSourceNames(t *testing.T) {
 	noEmail := baseChainConfig()
 	noEmail.UnpaywallEmail = ""
 	book, article = New(staticMirrors{}, noEmail).EnabledSourceNames()
-	if want := []string{"libgen", "randombook", "annas"}; !slices.Equal(book, want) {
+	if want := []string{"libgen", "randombook", "libgenpw", "annas"}; !slices.Equal(book, want) {
 		t.Errorf("book (no email) = %v, want %v", book, want)
 	}
 	if want := []string{

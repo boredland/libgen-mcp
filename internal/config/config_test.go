@@ -805,12 +805,12 @@ func TestValidateDownloadDirRemoveError(t *testing.T) {
 // then fatcat and core for articles and oapen and archive for books — before the
 // shadow-library fallbacks (scihub, then scidb, which covers Sci-Hub's indexing
 // gap); the md5-keyed book sources follow, with annas last as the final rescue
-// after libgen and randombook.
+// after libgen, randombook and libgenpw.
 func TestKnownSourcesOrder(t *testing.T) {
 	want := []string{
 		"unpaywall", "openalex", "europepmc", "biorxiv", "rfc", "nist", "dagstuhl", "acl",
 		"zenodo", "scielo", "fao", "fatcat", "core", "crossref", "oapen", "archive",
-		"scihub", "scidb", "libgen", "randombook", "annas",
+		"scihub", "scidb", "libgen", "randombook", "libgenpw", "annas",
 	}
 	if len(KnownSources) != len(want) {
 		t.Fatalf("KnownSources = %v, want %v", KnownSources, want)

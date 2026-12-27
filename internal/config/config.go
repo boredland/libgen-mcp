@@ -137,6 +137,14 @@ type Config struct {
 	// which the retry schedule and the next source handle.
 	// LIBGEN_MCP_DOWNLOAD_STALL_TIMEOUT, a Go duration. Default: 60s.
 	DownloadStallTimeout time.Duration
+	// HedgeDelay is how long an md5 download waits for the primary source to
+	// deliver its first byte before launching the sibling sources. LIBGEN_MCP_HEDGE_DELAY.
+	// Default: 3s.
+	HedgeDelay time.Duration
+	// HedgeMinRate is the throughput floor, in bytes per second, below which the
+	// hedged start launches the siblings even after the leader sent a first byte.
+	// LIBGEN_MCP_HEDGE_MIN_RATE. Default: 200 KiB/s.
+	HedgeMinRate int
 	// ReadMaxChars is the max characters the read tool returns per call by
 	// default, used when a call omits max_chars. LIBGEN_MCP_READ_MAX_CHARS.
 	ReadMaxChars int
@@ -350,7 +358,7 @@ func defaultStartRetryWaits() []time.Duration {
 var KnownSources = []string{
 	"unpaywall", "openalex", "europepmc", "biorxiv", "rfc", "nist", "dagstuhl", "acl",
 	"zenodo", "scielo", "fao", "fatcat", "core", "crossref", "oapen", "archive",
-	"scihub", "scidb", "libgen", "randombook", "annas",
+	"scihub", "scidb", "libgen", "randombook", "libgenpw", "annas",
 }
 
 // DefaultActionTimeout bounds one tool call's handler.
@@ -436,6 +444,8 @@ func Defaults() *Config {
 		ScihubHosts:             append([]string(nil), defaultScihubHosts...),
 		DownloadStartRetryWaits: defaultStartRetryWaits(),
 		DownloadStallTimeout:    60 * time.Second,
+		HedgeDelay:              3 * time.Second,
+		HedgeMinRate:            200 * 1024,
 		ReadMaxChars:            6000,
 		ReadDefaultPages:        5,
 		ReadCacheBytes:          512 << 20, // 512 MiB
@@ -568,6 +578,20 @@ func loadDownloadTuning(cfg *Config) error {
 			return fmt.Errorf("%s: %w", EnvName("DOWNLOAD_START_RETRY_WAITS"), err)
 		}
 		cfg.DownloadStartRetryWaits = waits
+	}
+	if v := Getenv("HEDGE_DELAY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", EnvName("HEDGE_DELAY"), err)
+		}
+		cfg.HedgeDelay = d
+	}
+	if v := Getenv("HEDGE_MIN_RATE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("%s: expected a non-negative byte rate", EnvName("HEDGE_MIN_RATE"))
+		}
+		cfg.HedgeMinRate = n
 	}
 	return nil
 }

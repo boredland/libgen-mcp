@@ -193,7 +193,7 @@ func TestDownloadSchemaReflectsEnabledSources(t *testing.T) {
 			mutate: func(*config.Config) {},
 			wantEnum: []string{
 				"openalex", "europepmc", "biorxiv", "rfc", "nist", "dagstuhl", "acl", "zenodo", "scielo", "fao",
-				"fatcat", "crossref", "oapen", "archive", "scihub", "scidb", "libgen", "randombook", "annas",
+				"fatcat", "crossref", "oapen", "archive", "scihub", "scidb", "libgen", "randombook", "libgenpw", "annas",
 			},
 			wantAbsent: []string{"unpaywall", "core"},
 		},
@@ -202,7 +202,7 @@ func TestDownloadSchemaReflectsEnabledSources(t *testing.T) {
 			mutate: func(c *config.Config) { c.UnpaywallEmail = "me@example.com" },
 			wantEnum: []string{
 				"unpaywall", "openalex", "europepmc", "biorxiv", "rfc", "nist", "dagstuhl", "acl", "zenodo", "scielo", "fao",
-				"fatcat", "crossref", "oapen", "archive", "scihub", "scidb", "libgen", "randombook", "annas",
+				"fatcat", "crossref", "oapen", "archive", "scihub", "scidb", "libgen", "randombook", "libgenpw", "annas",
 			},
 			wantAbsent: nil,
 		},
@@ -211,7 +211,7 @@ func TestDownloadSchemaReflectsEnabledSources(t *testing.T) {
 			mutate: func(c *config.Config) { c.UnpaywallEmail = "me@example.com"; c.CoreKey = "k" },
 			wantEnum: []string{
 				"unpaywall", "openalex", "europepmc", "biorxiv", "rfc", "nist", "dagstuhl", "acl", "zenodo", "scielo", "fao",
-				"fatcat", "core", "crossref", "oapen", "archive", "scihub", "scidb", "libgen", "randombook", "annas",
+				"fatcat", "core", "crossref", "oapen", "archive", "scihub", "scidb", "libgen", "randombook", "libgenpw", "annas",
 			},
 			wantAbsent: nil,
 		},
@@ -1418,7 +1418,7 @@ func fileCDNServer(t *testing.T, payload []byte, disposition string) *httptest.S
 // source chain (e.g. a DOI stub) without reaching the network.
 func newDownloadSession(t *testing.T, cfg *config.Config, mirrors libgen.MirrorLister, opts ...libgen.Option) *mcp.ClientSession {
 	t.Helper()
-	client := libgen.New(mirrors, cfg, opts...)
+	client := libgen.New(mirrors, cfg, append([]libgen.Option{libgen.WithRaceMD5(false)}, opts...)...)
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
 	Register(server, client, cfg)
 

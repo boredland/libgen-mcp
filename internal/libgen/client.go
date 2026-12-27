@@ -151,6 +151,11 @@ type Client struct {
 	// supports a
 	// DOI as well as an ISBN, since monographs carry one.
 	sources []DownloadSource
+	// raceMD5 enables a hedged start for md5 items: libgen goes first, siblings
+	// join only if no first byte arrived within hedgeDelay.
+	raceMD5      bool
+	hedgeDelay   time.Duration
+	hedgeMinRate int
 	// partialLocks serializes downloads that share the same partial file (the
 	// same md5 into the same dir), keyed by the absolute .part path. The .part
 	// path is deterministic, so without this two concurrent same-md5 downloads
@@ -288,6 +293,13 @@ func WithSources(sources ...DownloadSource) Option {
 	return func(c *Client) { c.sources = sources }
 }
 
+// WithRaceMD5 controls whether the three md5 book sources are tried in parallel.
+// Fixture-backed tests that point only the primary mirror at an httptest server
+// turn it off so sibling sources do not reach the live providers.
+func WithRaceMD5(on bool) Option {
+	return func(c *Client) { c.raceMD5 = on }
+}
+
 // WithUnpaywallBaseURL overrides the base URL of the on-demand Unpaywall source
 // that withPerCallUnpaywall prepends when an Item supplies a per-call contact
 // email. It exists so tests can point that ad-hoc source at an httptest server
@@ -384,6 +396,11 @@ func New(m MirrorLister, cfg *config.Config, opts ...Option) *Client {
 		serverFetch: cfg.ServerFetchAllowed(),
 	}
 	c.retryEverySource = cfg.RetryEverySource
+	// Opt-in from the server entry point; fixture-backed clients keep the
+	// historical sequential chain unless they explicitly ask for the race.
+	c.raceMD5 = false
+	c.hedgeDelay = cfg.HedgeDelay
+	c.hedgeMinRate = cfg.HedgeMinRate
 	c.sourceAllowed = allowedByOperator(cfg.Sources)
 	c.sources = c.buildSourceChain(cfg)
 	for _, opt := range opts {
@@ -523,6 +540,7 @@ func (c *Client) buildSourceChain(cfg *config.Config) []DownloadSource {
 		"scidb":      func() DownloadSource { return scidbSource{mirrors: annasLister(), http: c.http} },
 		"libgen":     func() DownloadSource { return libgenSource{c: c} },
 		"randombook": func() DownloadSource { return randombookSource{http: c.http} },
+		"libgenpw":   func() DownloadSource { return libgenpwSource{http: c.http} },
 		"annas": func() DownloadSource {
 			return annasSource{mirrors: annasLister(), http: c.http, key: cfg.AnnasKey}
 		},

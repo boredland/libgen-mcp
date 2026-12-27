@@ -53,6 +53,7 @@
             "scidb",
             "libgen",
             "randombook",
+            "libgenpw",
             "annas"
           ]
         },
@@ -259,6 +260,7 @@
             "scidb",
             "libgen",
             "randombook",
+            "libgenpw",
             "annas"
           ]
         },
